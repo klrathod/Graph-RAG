@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Graph RAG</title>
+    <style>
+      :root {
+        --bg: #f7f4ed;
+        --card: #fffaf1;
+        --ink: #202124;
+        --muted: #5f6368;
+        --brand: #0f766e;
+        --brand-2: #155e75;
+        --line: #d7d2c8;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: "Avenir Next", "Segoe UI", sans-serif;
+        color: var(--ink);
+        background: radial-gradient(
+            circle at 20% 20%,
+            #fff8e6 0%,
+            var(--bg) 50%
+          ),
+          linear-gradient(140deg, #f8f4e8 0%, #ecf7f7 100%);
+        min-height: 100vh;
+      }
+
+      .wrap {
+        width: min(900px, 92vw);
+        margin: 3rem auto;
+      }
+
+      h1 {
+        margin: 0 0 0.5rem;
+        letter-spacing: 0.01em;
+      }
+
+      p.sub {
+        margin: 0 0 1.5rem;
+        color: var(--muted);
+      }
+
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+      }
+
+      .row {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+
+      input[type="file"],
+      input[type="text"] {
+        flex: 1;
+        min-width: 240px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: #fff;
+        padding: 0.7rem 0.85rem;
+        font-size: 1rem;
+      }
+
+      button {
+        border: none;
+        border-radius: 12px;
+        padding: 0.7rem 1rem;
+        font-weight: 700;
+        color: #fff;
+        background: linear-gradient(
+          135deg,
+          var(--brand) 0%,
+          var(--brand-2) 100%
+        );
+        cursor: pointer;
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .status {
+        margin-top: 0.8rem;
+        color: var(--muted);
+      }
+
+      .answer {
+        white-space: pre-wrap;
+        line-height: 1.4;
+      }
+
+      .sources {
+        margin-top: 0.8rem;
+        padding-left: 1rem;
+      }
+
+      .sources li {
+        margin-bottom: 0.6rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>Graph RAG Assistant</h1>
+      <p class="sub">
+        Upload a PDF, then ask questions grounded in your indexed content.
+      </p>
+
+      <section class="card">
+        <h3>1. Upload PDF</h3>
+        <div class="row">
+          <input id="pdfFile" type="file" accept="application/pdf" />
+          <button id="uploadBtn" type="button">Upload & Index</button>
+        </div>
+        <div id="uploadStatus" class="status"></div>
+      </section>
+
+      <section class="card">
+        <h3>2. Ask Query</h3>
+        <div class="row">
+          <input
+            id="queryInput"
+            type="text"
+            placeholder="Ask anything from the uploaded PDF"
+          />
+          <button id="queryBtn" type="button">Ask</button>
+        </div>
+        <div id="queryStatus" class="status"></div>
+        <div id="answer" class="answer"></div>
+        <ul id="sources" class="sources"></ul>
+      </section>
+    </main>
+
+    <script>
+      const uploadBtn = document.getElementById("uploadBtn");
+      const queryBtn = document.getElementById("queryBtn");
+      const uploadStatus = document.getElementById("uploadStatus");
+      const queryStatus = document.getElementById("queryStatus");
+      const answer = document.getElementById("answer");
+      const sources = document.getElementById("sources");
+
+      uploadBtn.addEventListener("click", async () => {
+        const fileInput = document.getElementById("pdfFile");
+        const file = fileInput.files?.[0];
+
+        if (!file) {
+          uploadStatus.textContent = "Choose a PDF file first.";
+          return;
+        }
+
+        uploadBtn.disabled = true;
+        uploadStatus.textContent = "Uploading and indexing...";
+
+        try {
+          const formData = new FormData();
+          formData.append("file", file);
+
+          const resp = await fetch("/upload", {
+            method: "POST",
+            body: formData,
+          });
+
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data.detail || "Upload failed");
+          }
+
+          uploadStatus.textContent = `${data.message} | pages: ${data.pages} | chunks: ${data.chunks}`;
+        } catch (err) {
+          uploadStatus.textContent = `Error: ${err.message}`;
+        } finally {
+          uploadBtn.disabled = false;
+        }
+      });
+
+      queryBtn.addEventListener("click", async () => {
+        const query = document.getElementById("queryInput").value.trim();
+
+        if (!query) {
+          queryStatus.textContent = "Enter a query first.";
+          return;
+        }
+
+        queryBtn.disabled = true;
+        queryStatus.textContent = "Searching...";
+        answer.textContent = "";
+        sources.innerHTML = "";
+
+        try {
+          const resp = await fetch("/query", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query }),
+          });
+
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data.detail || "Query failed");
+          }
+
+          queryStatus.textContent = "Done.";
+          answer.textContent = data.answer;
+
+          for (const src of data.sources || []) {
+            const li = document.createElement("li");
+            const text = (src.text || "").slice(0, 180);
+            li.textContent = `${text}${
+              src.score !== null && src.score !== undefined
+                ? ` (score: ${src.score})`
+                : ""
+            }`;
+            sources.appendChild(li);
+          }
+        } catch (err) {
+          queryStatus.textContent = `Error: ${err.message}`;
+        } finally {
+          queryBtn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
